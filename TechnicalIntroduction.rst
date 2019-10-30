@@ -1,5 +1,10 @@
 Technical Introduction to OpenEXR
-=================================
+
+Last Update:
+
+Florian Kainz, Rod Bogart
+
+Industrial Light & Magic
 
 Document Purpose and Audience
 =============================
@@ -225,11 +230,7 @@ integers, (l:sub:`x`, l\ :sub:`y`). Level (0,0) is the
 highest-resolution level, with w by h pixels. Level
 (l:sub:`x`, l\ :sub:`y`) contains
 
-|image4|
-
 by
-
-|image5|
 
 pixels, where rf(x) is a rounding function, either floor(x) or ceil(x),
 depending on the file's *level size rounding mode* (ROUND_DOWN or
@@ -524,8 +525,6 @@ data is read, the library automatically converts the pixels back to RGB.
 Given linear RGB data, luminance, Y, is computed as a weighted sum of R,
 G, and B:
 
-|image6|
-
 The values of the weighting factors, w\ :sub:`R`, w\ :sub:`G`, and
 w\ :sub:`B`, are derived from the chromaticities of the image's
 primaries and white point. (See `RGB Color <#anchor-4>`__, on page
@@ -533,10 +532,6 @@ primaries and white point. (See `RGB Color <#anchor-4>`__, on page
 
 Chroma information is stored in two channels, RY and BY, which are
 computed like this:
-
-|image7|
-
-|image8|
 
 The RY and BY channels can be low-pass filtered and subsampled without
 degrading the original image very much. The RGBA interface in IlmImf
@@ -722,8 +717,6 @@ back. If it is necessary to split a sample at some depth *d* (where
 *Z*\ <*d*\ <*ZBack*), Beer-Lambert's equation should be used to compute
 the alpha for the split sample:
 
-|image9|
-
 **Note:**\ This is **not** a linear increase in alpha between the front
 and back and distances.
 
@@ -831,21 +824,3 @@ Digital Ltd. LLC, Marin County, California.
 .. |image3| image:: Pictures/10000000000004EA00000453117FA4E4.png
    :width: 3.148in
    :height: 2.7689in
-.. |image4| image:: ./ObjectReplacements/ObjBFFFDCA5
-   :width: 0.448in
-   :height: 0.3571in
-.. |image5| image:: ./ObjectReplacements/ObjBFFFDCA7
-   :width: 0.448in
-   :height: 0.3571in
-.. |image6| image:: ./ObjectReplacements/ObjBFFFDCA1
-   :width: 1.6689in
-   :height: 0.178in
-.. |image7| image:: ./ObjectReplacements/ObjBFFFDCA3
-   :width: 0.7398in
-   :height: 0.3307in
-.. |image8| image:: ./ObjectReplacements/ObjBFFFDCA4
-   :width: 0.7398in
-   :height: 0.3307in
-.. |image9| image:: ./ObjectReplacements/Object 1
-   :width: 1.5516in
-   :height: 0.3437in
