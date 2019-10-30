@@ -1,8 +1,5 @@
-Technical Introduction to OpenEXR
-=================================
-
 Document Purpose and Audience
------------------------------
+=============================
 
 OpenEXR is an open-source high-dynamic-range image file format that was
 developed by Industrial Light & Magic. This document presents a brief
@@ -10,7 +7,7 @@ overview of OpenEXR 2.0 and explains concepts that are specific to this
 format.
 
 Features of OpenEXR
--------------------
+===================
 
 Starting in 1999, Industrial Light & Magic developed OpenEXR, a
 high-dynamic-range image file format for use in digital visual effects
