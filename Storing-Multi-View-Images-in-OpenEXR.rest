@@ -1,11 +1,3 @@
-Storing Multi-View Images in OpenEXR Files
-
-Last Update:
-
-Peter Hillman and Matt Welford
-
-Weta Digital
-
 This document recommends a standard way to represent multi-view images
 in OpenEXR files. A “multi-view” image shows the same scene from
 multiple different points of view. A common application is 3D stereo
