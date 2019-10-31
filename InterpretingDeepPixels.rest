@@ -1,0 +1,502 @@
+<p>Florian Kainz, Industrial Light &amp; Magic</p>
+<p>Updated</p>
+<h1 id="overview">Overview </h1>
+<p>Starting with version 2.0, the OpenEXR image file format supports deep images. In a regular, or flat image, every pixel stores at most one value per channel. In contrast, each pixel in a deep image can store an arbitrary number of values or samples per channel. Each of those samples is associated with a depth, or distance from the viewer. Together with the two-dimensional pixel raster, the samples at different depths form a three-dimensional data set.</p>
+<p>The open-source OpenEXR file I/O library defines the file format for deep images, and it provides convenient methods for reading and writing deep image files. However, the library does not define how deep images are meant to be interpreted. In order to encourage compatibility among application programs and image processing libraries, this document describes a standard way to represent point and volume samples in deep images, and it defines basic compositing operations such as merging two deep images or converting a deep image into a flat image.</p>
+<h1 id="contents" class="TOCHeading">Contents</h1>
+<p><a href="#overview">Overview 1</a></p>
+<p><a href="#definitions">Definitions 3</a></p>
+<p><a href="#flat-and-deep-images-samples">Flat and Deep Images, Samples 3</a></p>
+<p><a href="#channel-names-and-layers">Channel Names and Layers 3</a></p>
+<p><a href="#alpha-color-depth-and-auxiliary-channels">Alpha, Color, Depth and Auxiliary Channels 4</a></p>
+<p><a href="#required-depth-channels">Required Depth Channels 4</a></p>
+<p><a href="#sample-locations-point-and-volume-samples">Sample Locations, Point and Volume Samples 4</a></p>
+<p><a href="#required-alpha-channels">Required Alpha Channels 5</a></p>
+<p><a href="#sorted-non-overlapping-and-tidy-images">Sorted, Non-Overlapping and Tidy Images 5</a></p>
+<p><a href="#alpha-and-color-as-functions-of-depth">Alpha and Color as Functions of Depth 6</a></p>
+<p><a href="#one-sample">One Sample 6</a></p>
+<p><a href="#whole-pixel">Whole Pixel 8</a></p>
+<p><a href="#_Toc370462568">Some Basic Deep Image Operations 9</a></p>
+<p><a href="#splitting-a-volume-sample">Splitting a Volume Sample 9</a></p>
+<p><a href="#merging-overlapping-samples">Merging Overlapping Samples 10</a></p>
+<p><a href="#_Toc370462571">Making an Image Tidy 11</a></p>
+<p><a href="#merging-two-images">Merging two Images 12</a></p>
+<p><a href="#flattening-an-image">Flattening an Image 12</a></p>
+<p><a href="#_Toc367720045">Opaque Volume Samples 12</a></p>
+<p><a href="#appendix-c-code">Appendix: C++ Code 14</a></p>
+<p><a href="#splitting-a-volume-sample-1">Splitting a Volume Sample 14</a></p>
+<p><a href="#merging-two-overlapping-samples">Merging two Overlapping Samples 15</a></p>
+
+<h1 id="definitions">Definitions</h1>
+<h2 id="flat-and-deep-images-samples">Flat and Deep Images, Samples </h2>
+<p>For a single-part OpenEXR file an <em><strong>image</strong></em> is the set of all channels in the file. For a multi-part file an image is the set of all channels in the same part of the file.</p>
+<p>A <em><strong>flat image</strong></em> has at most one stored value or <em><strong>sample</strong></em> per pixel per channel. The most common case is an RGB image, which contains three channels, and every pixel has exactly one <span class="math inline"><em>R</em></span>, one <span class="math inline"><em>G</em></span> and one <span class="math inline"><em>B</em></span> sample. Some channels in a flat image may be sub-sampled, as is the case with luminance-chroma images, where the luminance channel has a sample at every pixel, but the chroma channels have samples only at every second pixel of every second scan line.</p>
+<p>A <em><strong>deep image</strong></em> can store an unlimited number of samples per pixel, and each of those samples is associated with a depth, or distance from the viewer.</p>
+<p>A pixel at pixel space location <span class="math inline">(<em>x</em>, <em>y</em>)</span> in a deep image has <span class="math inline"><em>n</em>(<em>x</em>, <em>y</em>)</span> samples in each channel. The number of samples varies from pixel to pixel, and any non-negative number of samples, including zero, is allowed. However, all channels in a single pixel have the same number of samples.</p>
+<p>The samples in each channel are numbered from <span class="math inline">0</span> to <span class="math inline"><em>n</em>(<em>x</em>, <em>y</em>) − 1</span>, and the expression <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>c</em>, <em>x</em>, <em>y</em>)</span> refers to sample number <span class="math inline"><em>i</em></span> in channel <span class="math inline"><em>c</em></span> of the pixel at location <span class="math inline">(<em>x</em>, <em>y</em>)</span>.</p>
+<p>In the following we will for the most part discuss a single pixel. For readability we will omit the coordinates of the pixel; expressions such as <span class="math inline"><em>n</em></span> and <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>c</em>)</span> are to be understood as <span class="math inline"><em>n</em>(<em>x</em>, <em>y</em>)</span> and <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>c</em>, <em>x</em>, <em>y</em>)</span> respectively.</p>
+<h2 id="channel-names-and-layers">Channel Names and Layers </h2>
+<p>The channels in an image have names that serve two purposes: specifying the intended interpretation of each channel, and grouping the channels into layers.</p>
+<p>If a channel name contains one or more periods, then the part of the channel name that follows the last period is the <em><strong>base name</strong></em>. If a channel name contains no periods, then the entire channel name is the base name.</p>
+<p>[Examples: the base name of channel <span class="math inline"><em>R</em></span> is <span class="math inline"><em>R</em></span>; the base name of channel <span class="math inline"><em>L</em>1.<em>L</em>2.<em>R</em></span> is <span class="math inline"><em>R</em></span>.]</p>
+<p>If a channel name contains one or more periods, then the part of the channel name before the last period is the channel's <em><strong>layer name</strong></em>. If a channel name contains no periods, then the layer name is an empty string.</p>
+<p>[Examples: the layer name of channel <span class="math inline"><em>R</em></span> is the empty string; the layer name of channel <span class="math inline"><em>L</em>1.<em>L</em>2.<em>R</em></span> is <span class="math inline"><em>L</em>1.<em>L</em>2</span>.]</p>
+<p>The set of all channels in an image that share the same layer name is called a <em><strong>layer</strong></em>.</p>
+<p>The set of all channels in an image whose layer name is the empty string is called the <em><strong>base layer</strong></em>.</p>
+<p>If the name of one layer is a prefix of the name of another layer, then the first layer <em><strong>encloses</strong></em> the second layer, and the second layer <em><strong>is nested in</strong></em> the first layer. Since the empty string is a prefix of any other string, the base layer encloses all other layers.</p>
+<p>A layer <em><strong>directly encloses</strong></em> a second layer if there is no third layer that is nested in the first layer and encloses the second layer.</p>
+<p>[Examples: layer <span class="math inline"><em>L</em>1</span> encloses layers <span class="math inline"><em>L</em>1.<em>L</em>2</span> and <span class="math inline"><em>L</em>1.<em>L</em>2.<em>L</em>3</span>. Layer L1 directly encloses layer <span class="math inline"><em>L</em>1.<em>L</em>2</span>, but <span class="math inline"><em>L</em>1</span> does not directly enclose <span class="math inline"><em>L</em>1.<em>L</em>2.<em>L</em>3</span>.]</p>
+<h2 id="alpha-color-depth-and-auxiliary-channels">Alpha, Color, Depth and Auxiliary Channels </h2>
+<p>A channel whose base name is <span class="math inline"><em>A</em></span>, <span class="math inline">AR</span>, <span class="math inline">AG</span> or <span class="math inline">AB</span> is an <em><strong>alpha channel</strong></em>. All samples must be greater than or equal to zero, and less than or equal to one.</p>
+<p>A channel whose base name is <span class="math inline"><em>R</em></span>, <span class="math inline"><em>G</em></span>, <span class="math inline"><em>B</em></span>, or <span class="math inline"><em>Y</em></span> is a <em><strong>color channel</strong></em>.</p>
+<p>A channel whose full name is <span class="math inline"><em>Z</em></span> or <span class="math inline">ZBack</span>, is a <em><strong>depth channel</strong></em>. All samples in a depth channel must be greater than or equal to zero.</p>
+<p>A channel that is not an alpha, color or depth channel is an <em><strong>auxiliary channel</strong></em>.</p>
+<h2 id="required-depth-channels">Required Depth Channels</h2>
+<p>The base layer of a deep image must include a depth channel that is called <span class="math inline"><em>Z</em></span>.</p>
+<p>The base layer of a deep image may include a depth channel called <span class="math inline">ZBack</span>. If the base layer does not include one, then a <span class="math inline">ZBack</span> channel can be generated by copying the <span class="math inline"><em>Z</em></span> channel.</p>
+<p>Layers other than the base layer may include channels called <span class="math inline"><em>Z</em></span> or <span class="math inline">ZBack</span>, but those channels are auxiliary channels and do not determine the positions of any samples in the image.</p>
+<h2 id="sample-locations-point-and-volume-samples">Sample Locations, Point and Volume Samples</h2>
+<p>The depth samples <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>Z</em>)</span> and <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>Z</em><em>B</em><em>a</em><em>c</em><em>k</em>)</span> determine the positions of the front and the back of sample number <span class="math inline"><em>i</em></span> in all other channels in the same pixel.</p>
+<p>If <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>Z</em>) ≥ <em>S</em><sub><em>i</em></sub>(ZBack)</span>, then sample number <span class="math inline"><em>i</em></span> in all other channels covers the single depth value <span class="math inline"><em>z</em> = <em>S</em><sub><em>i</em></sub>(<em>Z</em>)</span>, where <span class="math inline"><em>z</em></span> is the distance of the sample from the viewer. Sample number <span class="math inline"><em>i</em></span> is called a <em><strong>point sample</strong></em>.</p>
+<p>If <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>Z</em>) &lt; <em>S</em><sub><em>i</em></sub>(ZBack)</span>, then sample number <span class="math inline"><em>i</em></span> in all other channels covers the half open interval <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>Z</em>) ≤ <em>z</em> &lt; <em>S</em><sub><em>i</em></sub>(ZBack)</span>. Sample number <span class="math inline">i </span> is called a <em><strong>volume sample</strong></em>. <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>Z</em>)</span> is the sample’s <em><strong>front</strong></em> and<span class="math inline"> <em>S</em><sub><em>i</em></sub>(ZBack)</span> is the sample’s <em><strong>back</strong></em>.</p>
+<p>Point samples are used to represent the intersections of surfaces with a pixel. A surface intersects a pixel at a well-defined distance from the viewer, but the surface has zero thickness. Volume samples are used to represent the intersections of volumes with a pixel.</p>
+<h2 id="required-alpha-channels">Required Alpha Channels</h2>
+<p>Every color or auxiliary channel in a deep image must have an <em><strong>associated alpha channel</strong></em>.</p>
+<p>The associated alpha channel for a given color or auxiliary channel, <span class="math inline"><em>c</em></span>, is found by looking for a <em><strong>matching</strong></em> alpha channel (see below), first in the layer that contains <span class="math inline"><em>c</em></span>, then in the directly enclosing layer, then in the layer that directly encloses that layer, and so on, until the base layer is reached. The first matching alpha channel found this way becomes the alpha channel that is associated with <span class="math inline"><em>c</em></span>.</p>
+<p>Each color our auxiliary channel matches an alpha channel, as shown in the following table:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Color or auxiliary channel base name</th>
+<th>Matching alpha channel base name</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><span class="math inline"><em>R</em></span></td>
+<td><span class="math inline">AR</span> if it exists, otherwise <span class="math inline"><em>A</em></span></td>
+</tr>
+<tr class="odd">
+<td><span class="math inline"><em>G</em></span></td>
+<td><span class="math inline">AG</span> if it exists, otherwise <span class="math inline"><em>A</em></span></td>
+</tr>
+<tr class="even">
+<td><span class="math inline"><em>B</em></span></td>
+<td><span class="math inline">AB</span> if it exists, otherwise <span class="math inline"><em>A</em></span></td>
+</tr>
+<tr class="odd">
+<td><span class="math inline"><em>Y</em></span></td>
+<td><span class="math inline"><em>A</em></span></td>
+</tr>
+<tr class="even">
+<td>(any auxiliary channel)</td>
+<td><span class="math inline"><em>A</em></span></td>
+</tr>
+</tbody>
+</table>
+<p>[Example: The following table shows the list of channels in a deep image, and the associated alpha channel for each color or auxiliary channel.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Channel name</th>
+<th>Associated alpha channel</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><span class="math inline"><em>A</em></span></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><span class="math inline">AR</span></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><span class="math inline">AG</span></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><span class="math inline"><em>R</em></span></td>
+<td><span class="math inline">AR</span></td>
+</tr>
+<tr class="even">
+<td><span class="math inline"><em>Z</em></span></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><span class="math inline"><em>L</em>1.<em>A</em></span></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><span class="math inline"><em>L</em>1.<em>A</em><em>R</em></span></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><span class="math inline"><em>L</em>1.<em>R</em></span></td>
+<td><span class="math inline"><em>L</em>1.<em>A</em><em>R</em></span></td>
+</tr>
+<tr class="even">
+<td><span class="math inline"><em>L</em>1.<em>G</em></span></td>
+<td><span class="math inline"><em>L</em>1.<em>A</em></span></td>
+</tr>
+<tr class="odd">
+<td><span class="math inline"><em>L</em>1.<em>L</em>2.<em>G</em></span></td>
+<td><span class="math inline"><em>L</em>1.<em>A</em></span></td>
+</tr>
+</tbody>
+</table>
+<p>]</p>
+<h2 id="sorted-non-overlapping-and-tidy-images">Sorted, Non-Overlapping and Tidy Images</h2>
+<p>The samples in a pixel may or may not be sorted according to depth, and the sample depths or depth ranges may or may not overlap each other.</p>
+<p>A pixel in a deep image is <em><strong>sorted</strong></em> if for every <span class="math inline"><em>i</em></span> and <span class="math inline"><em>j</em></span> with <span class="math inline"><em>i</em></span> &lt; <span class="math inline"><em>j</em></span>,</p>
+<p><br /><span class="math display"><em>S</em><sub><em>i</em></sub>(<em>Z</em>)&lt; <em>S</em><sub><em>j</em></sub>(<em>Z</em>)  or (<em>S</em><sub><em>i</em></sub>(<em>Z</em>)=<em>S</em><sub><em>j</em></sub>(<em>Z</em>) and <em>S</em><sub><em>i</em></sub>(ZBack)≤<em>S</em><sub><em>j</em></sub>(ZBack)).</span><br /></p>
+<p>A pixel in a deep image is <em><strong>non-overlapping</strong></em> if for every <span class="math inline"><em>i</em></span> and <span class="math inline"><em>j</em></span> with <span class="math inline"><em>i</em> ≠ <em>j</em></span>,</p>
+<p><br /><span class="math display">(<em>S</em><sub><em>i</em></sub>(<em>Z</em>)&lt; <em>S</em><sub><em>j</em></sub>(<em>Z</em>) and <em>S</em><sub><em>i</em></sub>(ZBack)≤ <em>S</em><sub><em>j</em></sub>(<em>Z</em>)) or (<em>S</em><sub><em>j</em></sub>(<em>Z</em>)&lt; <em>S</em><sub><em>i</em></sub>(<em>Z</em>) and <em>S</em><sub><em>j</em></sub>(ZBack)≤ <em>S</em><sub><em>i</em></sub>(<em>Z</em>)) or</span><br /></p>
+<p><br /><span class="math display">(<em>S</em><sub><em>i</em></sub>(<em>Z</em>)= <em>S</em><sub><em>j</em></sub>(<em>Z</em>) and <em>S</em><sub><em>i</em></sub>(ZBack)≤ <em>S</em><sub><em>i</em></sub>(<em>Z</em>) and <em>S</em><sub><em>j</em></sub>(ZBack)&gt; <em>S</em><sub><em>j</em></sub>(<em>Z</em>)) or</span><br /></p>
+<p><br /><span class="math display">(<em>S</em><sub><em>j</em></sub>(<em>Z</em>)= <em>S</em><sub><em>i</em></sub>(<em>Z</em>) and <em>S</em><sub><em>j</em></sub>(ZBack)≤ <em>S</em><sub><em>j</em></sub>(<em>Z</em>) and <em>S</em><sub><em>i</em></sub>(ZBack)&gt; <em>S</em><sub><em>i</em></sub>(<em>Z</em>)).     </span><br /></p>
+<p>A pixel in a deep image is <em><strong>tidy</strong></em> if it is sorted and non-overlapping.</p>
+<p>A deep image is sorted if all of its pixels are sorted; it is non-overlapping if all of its pixels are non-overlapping; and it is tidy if all of its pixels are tidy.</p>
+<p>The images stored in an OpenEXR file are not required to be tidy. Some deep image processing operations, for example, flattening a deep image, require tidy input images. However, making an image tidy loses information, and some kinds of data cannot be represented with tidy images, for example, object identifiers or motion vectors for volume objects that pass through each other.</p>
+<p>Some application programs that read deep images can run more efficiently with tidy images. For example, in a 3D renderer that uses deep images as shadow maps, shadow lookups are faster if the samples in each pixel are sorted and non-overlapping.</p>
+<p>Application programs that write deep OpenEXR files can add a deepImageState attribute to the header to let file readers know if the pixels in the image are tidy or not. The attribute is of type DeepImageState, and can have the following values:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Value</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td>MESSY</td>
+<td>Samples may not be sorted, and overlaps are possible.</td>
+</tr>
+<tr class="odd">
+<td>SORTED</td>
+<td>Samples are sorted, but overlaps are possible.</td>
+</tr>
+<tr class="even">
+<td>NON_OVERLAPPING</td>
+<td>Samples do not overlap, but may not be sorted.</td>
+</tr>
+<tr class="odd">
+<td>TIDY</td>
+<td>Samples are sorted and do not overlap.</td>
+</tr>
+</tbody>
+</table>
+<p>If the header does not contain a deepImageState attribute, then file readers should assume that the image is MESSY. The OpenEXR file I/O library does not verify that the samples in the pixels are consistent with the deepImageState attribute. Application software that handles deep images may assume that the attribute value is valid, as long as the software will not crash or lock up if any pixels are inconsistent with the deepImageState.</p>
+<h1 id="alpha-and-color-as-functions-of-depth">Alpha and Color as Functions of Depth</h1>
+<p>Given a color channel, <span class="math inline"><em>c</em></span>, and its associated alpha channel, <span class="math inline"><em>α</em></span>, the samples <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>c</em>)</span>, <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>α</em>)</span>, <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>Z</em>)</span> and <span class="math inline"><em>S</em><sub><em>i</em></sub>(ZBack)</span> together represent the intersection of an object with a pixel. The color of the object is <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>c</em>)</span>, its opacity is <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>α</em>)</span>, and the distances of its front and back from the viewer are indicated by <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>Z</em>)</span> and <span class="math inline"><em>S</em><sub><em>i</em></sub>(ZBack)</span> respectively.</p>
+<h2 id="one-sample">One Sample</h2>
+<p>We now define two functions, <span class="math inline"><em>z</em> ↦ <em>α</em><sub><em>i</em></sub>(<em>z</em>)</span>, and <span class="math inline"><em>z</em> ↦ <em>c</em><sub><em>i</em></sub>(<em>z</em>)</span>, that represent the opacity and color of the part of the object whose distance from the viewer is no more than <span class="math inline"><em>z</em></span>. In other words, we divide the object into two parts by splitting it at distance <span class="math inline"><em>z</em></span>; <span class="math inline"><em>α</em><sub><em>i</em></sub>(<em>z</em>)</span> and <span class="math inline"><em>c</em><sub><em>i</em></sub>(<em>z</em>)</span> are the opacity and color of the part that is closer to the viewer.</p>
+<p>For a point sample, <span class="math inline"><em>α</em><sub><em>i</em></sub>(<em>z</em>)</span> and <span class="math inline"><em>c</em><sub><em>i</em></sub>(<em>z</em>)</span> are step functions:</p>
+<p><br /><span class="math display">$$\alpha_{i}\left( z \right) = \left\{ \begin{matrix}
+0, &amp; z &lt; \ S_{i}(Z) \\
+S_{i}\left( \alpha \right), &amp; z \geq \ S_{i}(Z) \\
+\end{matrix} \right.\ $$</span><br /></p>
+<p><br /><span class="math display">$$c_{i}\left( z \right) = \left\{ \begin{matrix}
+0, &amp; z &lt; \ S_{i}(Z) \\
+S_{i}\left( c \right), &amp; z \geq \ S_{i}(Z) \\
+\end{matrix} \right.\ $$</span><br /></p>
+<p>For a volume sample, we define a helper function <span class="math inline"><em>x</em>(<em>z</em>)</span> that consists of two constant segments and a linear ramp:</p>
+<p><br /><span class="math display">$$x\left( z \right) = \left\{ \begin{matrix}
+0, &amp; z \leq S_{i}\left( Z \right) \\
+\frac{z - S_{i}(Z)}{S_{i}\left( \text{ZBack} \right) - S_{i}(Z)}, &amp; S_{i}\left( Z \right) &lt; z &lt; S_{i}(ZBack) \\
+1, &amp; z \geq S_{i}\left( \text{ZBack} \right) \\
+\end{matrix} \right.\ $$</span><br /></p>
+<p>With this helper function, <span class="math inline"><em>α</em><sub><em>i</em></sub>(<em>z</em>)</span> and <span class="math inline"><em>c</em><sub><em>i</em></sub>(<em>z</em>)</span> are defined as follows:</p>
+<p><br /><span class="math display"><em>α</em><sub><em>i</em></sub>(<em>z</em>) = 1 − (1−<em>S</em><sub><em>i</em></sub>(<em>α</em>))<sup><em>x</em>(<em>z</em>)</sup></span><br /></p>
+<p><br /><span class="math display">$$c_{i}\left( z \right) = \left\{ \begin{matrix}
+S_{i}\left( c \right) \bullet \frac{\alpha_{i}\left( z \right)}{S_{i}\left( \alpha \right)}, &amp; S_{i}\left( \alpha \right) &gt; 0 \\
+S_{i}\left( c \right) \bullet x\left( z \right), &amp; S_{i}\left( \alpha \right) = 0 \\
+\end{matrix} \right.\ $$</span><br /></p>
+<p>Note that the second case in the definition of <span class="math inline"><em>c</em><sub><em>i</em></sub>(<em>z</em>)</span> is the limit of the first case as <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>α</em>)</span> approaches zero.</p>
+<p>The figure below shows an example of <span class="math inline"><em>α</em><sub><em>i</em></sub>(<em>z</em>)</span> and <span class="math inline"><em>c</em><sub><em>i</em></sub>(<em>z</em>)</span> for a volume sample. Alpha and color are zero up to <span class="math inline"><em>Z</em></span>, increase gradually between <span class="math inline"><em>Z</em></span> and <span class="math inline">ZBack</span>, and then remain constant.</p>
+<h2 id="whole-pixel">Whole Pixel</h2>
+<p>If a pixel is tidy, then we can define two functions, <span class="math inline"><em>z</em> ↦ <em>A</em>(<em>z</em>)</span>, and <span class="math inline"><em>z</em> ↦ <em>C</em>(<em>z</em>)</span>, that represent the total opacity and color of all objects whose distance from the viewer is no more than <span class="math inline"><em>z</em></span>: if the distance <span class="math inline"><em>z</em></span> is inside a volume object, we split the object at <span class="math inline"><em>z</em></span>. Then we use “over” operations to composite all objects that are no further away than <span class="math inline"><em>z</em></span>.</p>
+<p>Given a foreground object with opacity <span class="math inline"><em>α</em><sub><em>f</em></sub></span> and color <span class="math inline"><em>c</em><sub><em>f</em></sub></span>, and a background object with opacity <span class="math inline"><em>α</em><sub><em>b</em></sub></span> and color <span class="math inline"><em>c</em><sub><em>b</em></sub></span>, an “over” operation computes the total opacity and color, <span class="math inline"><em>α</em></span> and <span class="math inline"><em>c</em></span>, that result from placing the foreground object in front of the background object:</p>
+<p><br /><span class="math display"><em>α</em> = <em>α</em><sub><em>f</em></sub> + (1 − <em>α</em><sub><em>f</em></sub>) • <em>α</em><sub><em>b</em></sub></span><br /></p>
+<p><br /><span class="math display"><em>c</em> = <em>c</em><sub><em>f</em></sub> + (1 − <em>α</em><sub><em>f</em></sub>) • <em>c</em><sub><em>b</em></sub></span><br /></p>
+<p>We define two sets of helper functions:</p>
+<p><br /><span class="math display">$$A_{i}\left( z \right) = \left\{ \begin{matrix}
+0, &amp; i &lt; 0 \\
+A_{i - 1}\left( S_{i}\left( Z \right) \right) + \left( 1 - A_{i - 1}\left( S_{i}\left( Z \right) \right) \right) \bullet \alpha_{i}\left( z \right), &amp; i \geq 0 \\
+\end{matrix} \right.\ $$</span><br /></p>
+<p><br /><span class="math display">$$C_{i}\left( z \right) = \left\{ \begin{matrix}
+0, &amp; i &lt; 0 \\
+C_{i - 1}\left( S_{i}\left( Z \right) \right) + \left( 1 - A_{i - 1}\left( S_{i}\left( Z \right) \right) \right) \bullet c_{i}\left( z \right), &amp; i \geq 0 \\
+\end{matrix} \right.\ $$</span><br /></p>
+<p>With these helper functions, <span class="math inline"><em>A</em>(<em>z</em>)</span> and <span class="math inline"><em>C</em>(<em>z</em>)</span> look like this:</p>
+<p><br /><span class="math display">$$A\left( z \right) = \left\{ \begin{matrix}
+A_{- 1}\left( z \right), &amp; z &lt; S_{0}(Z) \\
+A_{i}\left( z \right), &amp; S_{i}\left( Z \right) \leq z &lt; S_{i + 1}(Z) \\
+A_{n - 1}\left( z \right), &amp; S_{n - 1}\left( Z \right) \leq z \\
+\end{matrix} \right.\ $$</span><br /></p>
+<p><br /><span class="math display">$$C\left( z \right) = \left\{ \begin{matrix}
+C_{- 1}\left( z \right), &amp; z &lt; S_{0}(Z) \\
+C_{i}\left( z \right), &amp; S_{i}\left( Z \right) \leq z &lt; S_{i + 1}(Z) \\
+C_{n - 1}\left( z \right), &amp; S_{n - 1}\left( Z \right) \leq z \\
+\end{matrix} \right.\ $$</span><br /></p>
+<p>The figure below shows an example of <span class="math inline"><em>A</em>(<em>z</em>)</span> and <span class="math inline"><em>C</em>(<em>z</em>)</span>. Sample number <span class="math inline"><em>i</em></span> is a volume sample; its <span class="math inline">ZBack</span> is greater than its <span class="math inline"><em>Z</em></span>. Alpha and color increase gradually between <span class="math inline"><em>Z</em></span> and <span class="math inline">ZBack</span> and then remain constant. Sample number <span class="math inline"><em>i</em> + 1</span>, whose <span class="math inline"><em>Z</em></span> and <span class="math inline">ZBack</span> are equal, is a point sample where alpha and color discontinuously jump to a new value.</p>
+<p><span id="_Toc370462568" class="anchor"></span></p>
+<h1 id="basic-deep-image-operations">Basic Deep Image Operations</h1>
+<p>Given the definitions above, we can now construct a few basic deep image processing operations.</p>
+<h2 id="splitting-a-volume-sample">Splitting a Volume Sample</h2>
+<p>Our first operation is splitting volume sample number <span class="math inline"><em>i</em></span> of a pixel at a given depth, <span class="math inline"><em>z</em></span>, where<span class="math inline"> </span></p>
+<p><br /><span class="math display"><em>S</em><sub><em>i</em></sub>(<em>Z</em>) &lt; <em>z</em> &lt; <em>S</em><sub><em>i</em></sub>(ZBack).</span><br /></p>
+<p>The operation replaces the original sample with two new samples. If the first of those new samples is composited over the second one, then the total opacity and color are the same as in the original sample.</p>
+<p>For the depth channels, the new samples are:</p>
+<table>
+<thead>
+<tr class="header">
+<th><br /><span class="math display"><em>S</em><sub><em>i</em>, <em>n</em><em>e</em><em>w</em></sub>(<em>Z</em>)= <em>S</em><sub><em>i</em></sub>(<em>Z</em>)</span><br /></th>
+<th><br /><span class="math display"><em>S</em><sub><em>i</em> + 1, <em>n</em><em>e</em><em>w</em></sub>(<em>Z</em>)= <em>z</em></span><br /></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><br /><span class="math display"><em>S</em><sub><em>i</em>, <em>n</em><em>e</em><em>w</em></sub>(ZBack)= <em>z</em></span><br /></td>
+<td><br /><span class="math display"><em>S</em><sub><em>i</em> + 1, <em>n</em><em>e</em><em>w</em></sub>(ZBack)= <em>S</em><sub><em>i</em></sub>(ZBack)</span><br /></td>
+</tr>
+</tbody>
+</table>
+<p>For a color channel, <span class="math inline"><em>c</em></span>, and its associated alpha channel, <span class="math inline"><em>α</em></span>, the new samples are:</p>
+<table>
+<thead>
+<tr class="header">
+<th><br /><span class="math display"><em>S</em><sub><em>i</em>, <em>n</em><em>e</em><em>w</em></sub>(<em>α</em>) = <em>α</em><sub><em>i</em></sub>(<em>z</em>)</span><br /></th>
+<th><br /><span class="math display"><em>S</em><sub><em>i</em> + 1, <em>n</em><em>e</em><em>w</em></sub>(<em>α</em>) = <em>α</em><sub><em>i</em></sub>(<em>S</em><sub><em>i</em></sub>(<em>Z</em>) + <em>S</em><sub><em>i</em></sub>(ZBack) − <em>z</em>)</span><br /></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><br /><span class="math display"><em>S</em><sub><em>i</em>, <em>n</em><em>e</em><em>w</em></sub>(<em>c</em>) = <em>c</em><sub><em>i</em></sub>(<em>z</em>)</span><br /></td>
+<td><br /><span class="math display"><em>S</em><sub><em>i</em> + 1, <em>n</em><em>e</em><em>w</em></sub>(<em>c</em>) = <em>c</em><sub><em>i</em></sub>(<em>S</em><sub><em>i</em></sub>(<em>Z</em>) + <em>S</em><sub><em>i</em></sub>(ZBack)−<em>z</em>)</span><br /></td>
+</tr>
+</tbody>
+</table>
+<p>If it is not done exactly right, splitting a sample can lead to large rounding errors for the colors of the new samples when the opacity of the original sample is very small. For C++ code that splits a volume sample in a numerically stable way, see page 15 of this document.</p>
+<h2 id="merging-overlapping-samples">Merging Overlapping Samples</h2>
+<p>In order to make a deep image tidy, we need a procedure for merging two samples that perfectly overlap each other. Given two samples, <span class="math inline"><em>i</em></span> and <span class="math inline"><em>j</em></span>, with</p>
+<p><br /><span class="math display"><em>S</em><sub><em>i</em></sub>(<em>Z</em>)= <em>S</em><sub><em>j</em></sub>(<em>Z</em>)</span><br /></p>
+<p>and</p>
+<p><br /><span class="math display"><em>m</em><em>a</em><em>x</em>(<em>S</em><sub><em>i</em></sub>(<em>Z</em>),<em>S</em><sub><em>i</em></sub>(ZBack))= <em>m</em><em>a</em><em>x</em>(<em>S</em><sub><em>j</em></sub>(<em>Z</em>),<em>S</em><sub><em>j</em></sub>(ZBack)),</span><br /></p>
+<p>we want to replace those samples with a single new sample that has an appropriate opacity and color.</p>
+<p>For two overlapping volume samples, the opacity and color of the new sample should be the same as what one would get from splitting the original samples into a very large number of shorter sub-samples, interleaving the sub-samples, and compositing them back together with a series of “over” operations.</p>
+<p>For a color channel, <span class="math inline"><em>c</em></span>, and its associated alpha channel, <span class="math inline"><em>α</em></span>, we can compute the opacity and color of the new sample as follows:</p>
+<p><br /><span class="math display"><em>S</em><sub><em>i</em>, <em>n</em><em>e</em><em>w</em></sub>(<em>α</em>) = 1 − (1 − <em>S</em><sub><em>i</em></sub>(<em>α</em>)) • (1 − <em>S</em><sub><em>j</em></sub>(<em>α</em>))</span><br /></p>
+<p><br /><span class="math display">$$S_{i,new}\left( c \right) = \left\{ \begin{matrix}
+\frac{S_{i}\left( c \right) + S_{j}(c)}{2}, &amp; S_{i}\left( \alpha \right) = 1\ \text{and}\ S_{j}\left( \alpha \right) = 1 \\
+\begin{matrix}
+S_{i}\left( c \right), \\
+S_{j}\left( c \right), \\
+\end{matrix} &amp; \begin{matrix}
+S_{i}\left( \alpha \right) = 1\ \text{and}\ S_{j}\left( \alpha \right) &lt; 1 \\
+S_{i}\left( \alpha \right) &lt; 1\ \text{and}\ S_{j}\left( \alpha \right) = 1 \\
+\end{matrix} \\
+\frac{S_{i}\left( c \right) \bullet v_{i} + S_{j}(c) \bullet v_{j}}{w}, &amp; S_{i}\left( \alpha \right) &lt; 1\ \text{and}\ S_{j}\left( \alpha \right) &lt; 1 \\
+\end{matrix} \right.\ $$</span><br /></p>
+<p>where</p>
+<p><br /><span class="math display">$$u_{k} = \left\{ \begin{matrix}
+{- log}\left( 1 - S_{k}\left( \alpha \right) \right), &amp; S_{k}\left( \alpha \right) &gt; 0 \\
+0, &amp; S_{k}\left( \alpha \right) = 0 \\
+\end{matrix} \right.\ $$</span><br /></p>
+<p><br /><span class="math display">$$v_{k} = \left\{ \begin{matrix}
+\frac{u_{k}}{S_{k}\left( \alpha \right)}, &amp; S_{k}\left( \alpha \right) &gt; 0 \\
+1, &amp; S_{k}\left( \alpha \right) = 0 \\
+\end{matrix} \right.\ $$</span><br /></p>
+<p>with <span class="math inline"><em>k</em> = <em>i</em></span> or <span class="math inline"><em>k</em> = <em>j</em></span>, and</p>
+<p><br /><span class="math display">$$w = \left\{ \begin{matrix}
+\frac{S_{i,new}\left( \alpha \right)}{u_{i} + u_{j}}, &amp; u_{i} + u_{j} \neq 0 \\
+1, &amp; u_{i} + u_{j} = 0 \\
+\end{matrix} \right.\ $$</span><br /></p>
+<p>Evaluating the expressions above directly can lead to large rounding errors when the opacity of one or both of the input samples is very small. For C++ code that computes<span class="math inline"> <em>S</em><sub><em>i</em>, <em>n</em><em>e</em><em>w</em></sub>(<em>α</em>)</span> and <span class="math inline"><em>S</em><sub><em>i</em>, <em>n</em><em>e</em><em>w</em></sub>(<em>c</em>)</span> in a numerically robust way, see page 15 of this document.</p>
+<p>For details on how the expressions for <span class="math inline"><em>S</em><sub><em>i</em>, <em>n</em><em>e</em><em>w</em></sub>(<em>α</em>)</span> and <span class="math inline"><em>S</em><sub><em>i</em>, <em>n</em><em>e</em><em>w</em></sub>(<em>c</em>)</span>, can be derived, see Peter Hillman’s paper, “Deep Sample Merging.”</p>
+<p>Note that the expressions for computing <span class="math inline"><em>S</em><sub><em>i</em>, <em>n</em><em>e</em><em>w</em></sub>(<em>α</em>)</span> and <span class="math inline"><em>S</em><sub><em>i</em>, <em>n</em><em>e</em><em>w</em></sub>(<em>c</em>)</span> do not refer to depth at all. This allows us to reuse the same expressions for merging two perfectly overlapping (that is, coincident) point samples.</p>
+<p>A point sample cannot perfectly overlap a volume sample; therefore point samples are never merged with volume samples.</p>
+<p><span id="_Toc370462571" class="anchor"></span></p>
+<h2 id="making-an-image-tidy">Making an Image Tidy</h2>
+<p>An image is made tidy by making each of its pixels tidy. A pixel is made tidy in three steps:</p>
+<ol class="incremental" type="1">
+<li><p>Split partially overlapping samples: if there are indices <span class="math inline"><em>i</em></span> and <span class="math inline"><em>j</em></span> such sample <span class="math inline"><em>i</em></span> is either a point or a volume sample, sample <span class="math inline"><em>j</em></span> is a volume sample, and <span class="math inline"><em>S</em><sub><em>j</em></sub>(<em>Z</em>) &lt; <em>S</em><sub><em>i</em></sub>(<em>Z</em>) &lt; <em>S</em><sub><em>j</em></sub>(<em>Z</em><em>B</em><em>a</em><em>c</em><em>k</em>)</span>, then split sample <span class="math inline"><em>j</em></span> at <span class="math inline"><em>S</em><sub><em>i</em></sub>(<em>Z</em>)</span> as shown on page 10 of this document. Otherwise, if there are indices <span class="math inline"><em>i</em></span> and <span class="math inline"><em>j</em></span> such that samples <span class="math inline"><em>i</em></span> and <span class="math inline"><em>j</em></span> are volume samples, and <span class="math inline"><em>S</em><sub><em>j</em></sub>(<em>Z</em>) &lt; <em>S</em><sub><em>i</em></sub>(ZBack) &lt; <em>S</em><sub><em>j</em></sub>(<em>Z</em><em>B</em><em>a</em><em>c</em><em>k</em>)</span>, then split sample <span class="math inline"><em>j</em></span> at <span class="math inline"><em>S</em><sub><em>i</em></sub>(ZBack)</span>. Repeat this until there are no more partially overlapping samples.</p></li>
+<li><p>Merge overlapping samples: if there are indices <span class="math inline"><em>i</em></span> and <span class="math inline"><em>j</em></span> such that samples <span class="math inline"><em>i</em></span> and <span class="math inline"><em>j</em></span> overlap perfectly, then merge those two samples as shown in “Merging Overlapping Samples,” above. Repeat this until there are no more perfectly overlapping samples.</p></li>
+<li><p>Sort the samples according to <span class="math inline"><em>Z</em></span> and <span class="math inline">ZBack</span> (see “Sorted, Non-Overlapping and Tidy Images” on page 5).</p></li>
+</ol>
+<p>Note that this procedure can be made more efficient by first sorting the samples, and then splitting and merging overlapping samples in a single front-to-back sweep through the sample list.</p>
+<h2 id="merging-two-images">Merging two Images</h2>
+<p>Merging two deep images forms a new deep image that represents all of the objects contained in both of the original images. Conceptually, the deep image “merge” operation is similar to the “over” operation for flat images, except that the “merge” operation does not distinguish between a foreground and a background image.</p>
+<p>Since deep images are not required to be tidy, the “merge” operation is trivial: for each output pixel, concatenate the sample lists of the corresponding input pixels.</p>
+<h2 id="flattening-an-image">Flattening an Image</h2>
+<p>Flattening produces a flat image from a deep image by performing a front-to-back composite of the deep image samples. The “flatten” operation has two steps:</p>
+<ol class="incremental" type="1">
+<li><p>Make the deep image tidy.</p></li>
+<li><p>For each pixel, composite sample <span class="math inline">0</span> over sample <span class="math inline">1</span>. Composite the result over sample <span class="math inline">2</span>, and so on, until sample <span class="math inline"><em>n</em> − 1</span> is reached.</p>
+<p>Note that this is equivalent to computing <span class="math inline"><em>A</em>(<em>m</em><em>a</em><em>x</em>(<em>S</em><sub><em>n</em> − 1</sub>(<em>Z</em>),<em>S</em><sub><em>n</em> − 1</sub>(ZBack)))</span> for each alpha channel and <span class="math inline"><em>C</em>(<em>m</em><em>a</em><em>x</em>(<em>S</em><sub><em>n</em> − 1</sub>(<em>Z</em>),<em>S</em><sub><em>n</em> − 1</sub>(ZBack)))</span> for each color or auxiliary channel.</p></li>
+</ol>
+<p>There is no single “correct” way to flatten the depth channels. The most useful way to handle <span class="math inline"><em>Z</em></span> and <span class="math inline">ZBack</span> depends on how the flat image will be used. Possibilities include, among others:<span id="_Toc367720045" class="anchor"></span></p>
+<ul class="incremental">
+<li><p>Flatten the <span class="math inline"><em>Z</em></span> channel as if it was a color channel, using <span class="math inline"><em>A</em></span> as the associated alpha channel. For volume samples, replace <span class="math inline"><em>Z</em></span> with the average of <span class="math inline"><em>Z</em></span> and <span class="math inline">ZBac</span>k before flattening. Either discard the <span class="math inline">ZBack</span> channel, or use the back of the last sample, <span class="math inline"><em>m</em><em>a</em><em>x</em>(<em>S</em><sub><em>n</em> − 1</sub>(<em>Z</em>),<em>S</em><sub><em>n</em> − 1</sub>(ZBack))</span>, as the <span class="math inline">ZBack</span> value for the flat image.</p></li>
+<li><p>Treating <span class="math inline"><em>A</em></span> as the alpha channel associated with <span class="math inline"><em>Z</em></span>, find the depth where <span class="math inline"><em>A</em>(<em>z</em>)</span> becomes 1.0 and store that depth in the <span class="math inline"><em>Z</em></span> channel of the flat image. If <span class="math inline"><em>A</em>(<em>z</em>)</span> never reaches 1.0, then store either infinity or the maximum possible finite value in the flat image.</p></li>
+<li><p>Treating <span class="math inline"><em>A</em></span> as the alpha channel associated with <span class="math inline"><em>Z</em></span>, copy the front of the first sample with non-zero alpha and the front of the first opaque sample into the <span class="math inline"><em>Z</em></span> and <span class="math inline">ZBack</span> channels of the flat image.</p></li>
+</ul>
+<h1 id="opaque-volume-samples">Opaque Volume Samples</h1>
+<p>Volume samples represent regions along the <span class="math inline"><em>z</em></span> axis of a pixel that are filled with a medium that absorbs light and also emits light towards the camera. The intensity of light traveling through the medium falls off exponentially with the distance traveled. For example, if a one unit thick layer of fog absorbs half of the light and transmits the rest, then a two unit thick layer of the same fog absorbs three quarters of the light and transmits only one quarter. Volume samples representing these two layers would have alpha 0.5 and 0.75 respectively. As the thickness of a layer increases, the layer quickly becomes nearly opaque. A fog layer that is twenty units thick transmits less than one millionth of the light entering it, and its alpha is 0.99999905. If alpha is represented using 16-bit floating-point numbers, then the exact value will be rounded to 1.0, making the corresponding volume sample completely opaque. With 32-bit floating-point numbers, the alpha value for a 20 unit thick layer can still be distinguished from 1.0, but for a 25 unit layer, alpha rounds to 1.0. At 55 units, alpha rounds to 1.0 even with 64-bit floating-point numbers.</p>
+<p>Once a sample effectively becomes opaque, the true density of the light-absorbing medium is lost. A one-unit layer of a light fog might absorb half of the light while a one-unit layer of a dense fog might absorb three quarters of the light, but the representation of a 60-unit layer as a volume sample is exactly the same for the light fog, the dense fog and a gray brick. For a sample that extends from <span class="math inline"><em>Z</em></span> to <span class="math inline">ZBack</span>, the function <span class="math inline"><em>α</em>(<em>z</em>)</span> evaluates to 1.0 for any <span class="math inline"><em>z</em> &gt; <em>Z</em></span>. Any object within this layer would be completely hidden, no matter how close it was to the front of the layer.</p>
+<p>Application software that writes deep images should avoid generating very deep volume samples. If the program is about to generate a sample with alpha close to 1.0, then it should split the sample into multiple sub-samples with a lower opacity before storing the data in a deep image file. This assumes, of course, that the software has an internal volume sample representation that can distinguish very nearly opaque samples from completely opaque ones, so that splitting will produce sub-samples with alpha significantly below 1.0.</p>
+<h1 id="appendix-c-code">Appendix: C++ Code</h1>
+<h2 id="splitting-a-volume-sample-1">Splitting a Volume Sample</h2>
+<p>#include &lt;algorithm&gt;</p>
+<p>#include &lt;limits&gt;</p>
+<p>#include &lt;cmath&gt;</p>
+<p>#include &lt;cassert&gt;</p>
+<p>using namespace std;</p>
+<p>void</p>
+<p>splitVolumeSample</p>
+<p>(float a, float c, // Opacity and color of original sample</p>
+<p>float zf, float zb, // Front and back of original sample</p>
+<p>float z, // Position of split</p>
+<p>float&amp; af, float&amp; cf, // Opacity and color of part closer than z</p>
+<p>float&amp; ab, float&amp; cb) // Opacity and color of part further away than z</p>
+<p>{</p>
+<p>//</p>
+<p>// Given a volume sample whose front and back are at depths zf and zb</p>
+<p>// respectively, split the sample at depth z. Return the opacities</p>
+<p>// and colors of the two parts that result from the split.</p>
+<p>//</p>
+<p>// The code below is written to avoid excessive rounding errors when</p>
+<p>// the opacity of the original sample is very small:</p>
+<p>//</p>
+<p>// The straightforward computation of the opacity of either part</p>
+<p>// requires evaluating an expression of the form</p>
+<p>//</p>
+<p>// 1 - pow (1-a, x).</p>
+<p>//</p>
+<p>// However, if a is very small, then 1-a evaluates to 1.0 exactly,</p>
+<p>// and the entire expression evaluates to 0.0.</p>
+<p>//</p>
+<p>// We can avoid this by rewriting the expression as</p>
+<p>//</p>
+<p>// 1 - exp (x * log (1-a)),</p>
+<p>//</p>
+<p>// and replacing the call to log() with a call to the function log1p(),</p>
+<p>// which computes the logarithm of 1+x without attempting to evaluate</p>
+<p>// the expression 1+x when x is very small.</p>
+<p>//</p>
+<p>// Now we have</p>
+<p>//</p>
+<p>// 1 - exp (x * log1p (-a)).</p>
+<p>//</p>
+<p>// However, if a is very small then the call to exp() returns 1.0, and</p>
+<p>// the overall expression still evaluates to 0.0. We can avoid that</p>
+<p>// by replacing the call to exp() with a call to expm1():</p>
+<p>//</p>
+<p>// -expm1 (x * log1p (-a))</p>
+<p>//</p>
+<p>// expm1(x) computes exp(x) - 1 in such a way that the result is accurate</p>
+<p>// even if x is very small.</p>
+<p>//</p>
+<p>assert (zb &gt; zf &amp;&amp; z &gt;= zf &amp;&amp; z &lt;= zb);</p>
+<p>a = max (0.0f, min (a, 1.0f));</p>
+<p>if (a == 1)</p>
+<p>{</p>
+<p>af = ab = 1;</p>
+<p>cf = cb = c;</p>
+<p>}</p>
+<p>else</p>
+<p>{</p>
+<p>float xf = (z - zf) / (zb - zf);</p>
+<p>float xb = (zb - z) / (zb - zf);</p>
+<p>if (a &gt; numeric_limits&lt;float&gt;::min())</p>
+<p>{</p>
+<p>af = -expm1 (xf * log1p (-a));</p>
+<p>cf = (af / a) * c;</p>
+<p>ab = -expm1 (xb * log1p (-a));</p>
+<p>cb = (ab / a) * c;</p>
+<p>}</p>
+<p>else</p>
+<p>{</p>
+<p>af = a * xf;</p>
+<p>cf = c * xf;</p>
+<p>ab = a * xb;</p>
+<p>cb = c * xb;</p>
+<p>}</p>
+<p>}</p>
+<p>}</p>
+<h2 id="merging-two-overlapping-samples">Merging two Overlapping Samples</h2>
+<p>#include &lt;algorithm&gt;</p>
+<p>#include &lt;limits&gt;</p>
+<p>#include &lt;cmath&gt;</p>
+<p>#include &lt;cassert&gt;</p>
+<p>using namespace std;</p>
+<p>void</p>
+<p>mergeOverlappingSamples</p>
+<p>(float a1, float c1, // Opacity and color of first sample</p>
+<p>float a2, float c2, // Opacity and color of second sample</p>
+<p>float&amp; am, float&amp; cm) // Opacity and color of merged sample</p>
+<p>{</p>
+<p>//</p>
+<p>// This function merges two perfectly overlapping volume or point</p>
+<p>// samples. Given the color and opacity of two samples, it returns</p>
+<p>// the color and opacity of the merged sample.</p>
+<p>//</p>
+<p>// The code below is written to avoid very large rounding errors when</p>
+<p>// the opacity of one or both samples is very small:</p>
+<p>//</p>
+<p>// * The merged opacity must not be computed as 1 - (1-a1) * (1-a2).</p>
+<p>// If a1 and a2 are less than about half a floating-point epsilon,</p>
+<p>// the expressions (1-a1) and (1-a2) evaluate to 1.0 exactly, and the</p>
+<p>// merged opacity becomes 0.0. The error is amplified later in the</p>
+<p>// calculation of the merged color.</p>
+<p>//</p>
+<p>// Changing the calculation of the merged opacity to a1 + a2 - a1*a2</p>
+<p>// avoids the excessive rounding error.</p>
+<p>//</p>
+<p>// * For small x, the logarithm of 1+x is approximately equal to x,</p>
+<p>// but log(1+x) returns 0 because 1+x evaluates to 1.0 exactly.</p>
+<p>// This can lead to large errors in the calculation of the merged</p>
+<p>// color if a1 or a2 is very small.</p>
+<p>//</p>
+<p>// The math library function log1p(x) returns the logarithm of</p>
+<p>// 1+x, but without attempting to evaluate the expression 1+x</p>
+<p>// when x is very small.</p>
+<p>//</p>
+<p>a1 = max (0.0f, min (a1, 1.0f));</p>
+<p>a2 = max (0.0f, min (a2, 1.0f));</p>
+<p>am = a1 + a2 - a1 * a2;</p>
+<p>if (a1 == 1 &amp;&amp; a2 == 1)</p>
+<p>{</p>
+<p>cm = (c1 + c2) / 2;</p>
+<p>}</p>
+<p>else if (a1 == 1)</p>
+<p>{</p>
+<p>cm = c1;</p>
+<p>}</p>
+<p>else if (a2 == 1)</p>
+<p>{</p>
+<p>cm = c2;</p>
+<p>}</p>
+<p>else</p>
+<p>{</p>
+<p>static const float MAX = numeric_limits&lt;float&gt;::max();</p>
+<p>float u1 = -log1p (-a1);</p>
+<p>float v1 = (u1 &lt; a1 * MAX)? u1 / a1: 1;</p>
+<p>float u2 = -log1p (-a2);</p>
+<p>float v2 = (u2 &lt; a2 * MAX)? u2 / a2: 1;</p>
+<p>float u = u1 + u2;</p>
+<p>float w = (u &gt; 1 || am &lt; u * MAX)? am / u: 1;</p>
+<p>cm = (c1 * v1 + c2 * v2) * w;</p>
+<p>}</p>
+<p>}</p>
