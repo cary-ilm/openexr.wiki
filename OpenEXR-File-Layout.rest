@@ -1,14 +1,3 @@
-OpenEXR File Layout
-
-Last Update:
-
-Florian Kainz
-
-Industrial Light & Magic
-
-Document Purpose and Audience
-=============================
-
 This document gives an overview of the layout of OpenEXR 2.0 image files
 as byte sequences. It covers both single and multi-part formats, and how
 deep data is handled.
