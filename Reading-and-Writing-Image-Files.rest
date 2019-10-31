@@ -1,7 +1,3 @@
-
-Document Purpose and Audience
-=============================
-
 This document shows how to write C++ code that reads and writes OpenEXR
 2.0 image files.
 
